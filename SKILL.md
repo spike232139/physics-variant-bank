@@ -16,9 +16,9 @@ description: Use when creating targeted variant practice sets, personalized post
 | **2. 命题与母库** | [references/physics-design.md](references/physics-design.md) | 建库阶段必读：默认同级等难锚定、建库结构二选一（原卷结构 vs 难题阶梯提问）、反同型测试、反数学化与书写底线 |
 | | [scripts/select_subset.py](scripts/select_subset.py) | 按人选编专项练习直接运行（纯标准库）：从题库按题号抽题重排、识别多选、同步拷图，默认 `--layout template`，支持 `--strip-scores` 去除全卷（含小问）分值 |
 | **3. 制图** | [references/drawing-and-qa.md](references/drawing-and-qa.md) | 阶段二必读：二维/三维与多子图路由、5 档预设、六大视觉公理与 Typst/DOCX 验收规范（含行距/题距/内联答案/批处理抽检铁律） |
-| | [scripts/physics_draw.py](scripts/physics_draw.py) | 阶段二直接导入：300 DPI 纯黑白防压缩制图库（覆盖力学、函数图像、匀强场与 GB/T 4728 电路原语） |
+| | [scripts/physics_draw.py](scripts/physics_draw.py) | 阶段二直接导入：300 DPI 纯黑白防压缩制图库（含窄角外置引导线 `leader_xy`、断轴线 `draw_split_line` 及保存前像素级文字-图线零重叠自检 `check_no_overlap`） |
 | **4. 排版与交付** | [scripts/ensure_env.py](scripts/ensure_env.py) | 阶段二前置运行（纯标准库）：自检并自愈专用 Python venv、Linux 宋体/黑体 fontconfig 映射、`typst`/`pandoc`/`pdftoppm`/`pdfinfo`/`pdfunite`（可选 `--require-docx` 检 `libreoffice`） |
-| | [templates/exam_template.typ](templates/exam_template.typ) | Typst 默认排版模板（单栏学生版统一 0.90 em 行/选项/小问距与 1.60 em 题距，双栏无标题教师版；支持 `work-space` 答题留白与 `<q-marker>` 坐标标记） |
+| | [templates/exam_template.typ](templates/exam_template.typ) | Typst 默认排版模板（按行距倍数 `line-spacing-mult` + `ascender/descender` 与全模式行内公式 `bounds` 防重叠；全局正体 $\mathrm{\pi}$；题干悬挂与“（多选）” `-0.38em` 挤压、定宽选项盒对齐题干悬挂线；`【分步解析】` `sticky` 防孤行） |
 | | [scripts/build_typst.py](scripts/build_typst.py) | **默认全流程主力工具**：`precheck`（纯标准库联检）、`compile`（编译 PDF + 分页清单 + 预览图，支持 `--work-space` / `--append-answers` / `--no-preview`）、`pack`（zip 打包）、`duplex-pack`（整班双面打印奇数页补白 + 合订本 + 分份双面 zip） |
 | | [scripts/build_docx.py](scripts/build_docx.py) | 共享底层预检模块；**可选副线** `compile` 仅在明确要求 `.docx` 时输出简洁稳定基线 Word 文档 |
 
@@ -62,9 +62,9 @@ description: Use when creating targeted variant practice sets, personalized post
 
 | 模式 (`--mode`) | 适用场景 | A4 页边距 | 正文与间距 | 分栏 | 题图与分页策略 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `student`（默认） | 学生版练习 / 错题卷 / 课后单卷 | 上下 `1.5 cm`，左右 `2.0 cm` | 五号宋体 `10.5 pt`；行/选项/小问距统一 `0.90 em`，题距统一 `1.60 em`；16 pt 单行标题 | 单栏 | 题干独占整栏（题号悬挂 1 字）；选择题普通图置选项右侧（宽 `4.5–5.2 cm`、高 ≤ `6.0 cm`），宽图/超长选项自动居中于题干与选项间，**单题锁定不跨页**；实验/计算题图紧随题干不分离，小问间可跨页；可选 `--work-space` 预留答题空位、`--append-answers` 附卷末简答 |
-| `teacher`（默认） | 教师版答案与详析 | 上下 `1.4 cm`，左右 `1.27 cm` | 五号宋体 `10.5 pt`，单倍行距；无卷首标题；题块间距 `8.6 pt` | **双栏**，栏距 `0.9 cm` | 解析图居中（宽 ≤ `5.2 cm`、高 ≤ `4.8 cm`）；列表浅缩进；超宽行间公式自动等比微缩防越栏；分页清单区分左右栏统计留白 |
-| `standard` | 旧版历史母库只读兼容（新卷禁用） | 上下 `2.0 cm`，左右 `2.2 cm` | 五号宋体 `10.5 pt`，1.25 倍行距；15 pt 标题 + 副标题 | 单栏 | 支持旧母库分节标题与全框线表格跨页重复表头 |
+| `student`（默认） | 学生版练习 / 错题卷 / 课后单卷 | 上下 `1.5 cm`，左右 `2.0 cm` | 五号宋体 `10.5 pt`；行距倍数 `1.45`（`ascender`/`descender` + 行内公式 `bounds` 防压行），选项/小问距 `0.45 em`，题距 `1.15 em`；16 pt 单行居中标题（无副标题/分节/页眉） | 单栏 | 题干独占整栏（1–9 题悬挂 `1.32 em`、10+ 题 `1.75 em`，行首 `（多选）` `-0.38 em` 挤压齐平），选项与小问定宽盒齐平悬挂；普通图置选项右侧（宽 `4.5–5.2 cm`、高 ≤ `6.0 cm`），宽图/超长选项居中，**单题锁定不跨页**；计算题图随题干、小问间可跨页；支持 `--work-space` 与 `--append-answers` |
+| `teacher`（默认） | 教师版答案与详析 | 上下 `1.4 cm`，左右 `1.27 cm` | 五号宋体 `10.5 pt`，行距倍数 `1.48`（`ascender`/`descender` + 行内公式 `bounds`）；无卷首标题；题块间距 `10 pt`；`【分步解析】` 标题设 `sticky` 防孤行 | **双栏**，栏距 `0.9 cm` | 解析图居中（宽 ≤ `5.2 cm`、高 ≤ `4.8 cm`）；列表浅缩进；超宽行间公式自动等比微缩防越栏；分页清单区分左右栏统计留白 |
+| `standard` | 旧版历史母库只读兼容（新卷禁用） | 上下 `2.0 cm`，左右 `2.2 cm` | 五号宋体 `10.5 pt`，`1.30` 倍行距（`ascender`/`descender` + 行内公式 `bounds`）；15 pt 标题 + 副标题 | 单栏 | 支持旧母库分节标题与全框线表格跨页重复表头 |
 
 ## 两阶段执行流程
 
@@ -73,7 +73,7 @@ description: Use when creating targeted variant practice sets, personalized post
    - 输入为 `.docx` / `.doc` / `.pdf` 时，先运行 `python3 scripts/extract_source_docx.py <源文件> --out-dir <临时目录>`；凡生成 `pages/page-*.png`，**必须逐页目视读取**，严禁仅凭丢失公式的纯文本判题；输入为照片/截图时直接目视精读原图。
    - 若为考后个体/整班定制，先按 [references/diagnosis-protocol.md](references/diagnosis-protocol.md) 完成得分明细与答题卡诊断并输出 `学情诊断_{姓名}.md`。
 2. **生成变式题库或从已有题库选编：**
-   - **新生成题库：** 若含高难度综合/超纲/压轴题且用户未声明偏好，先确认 **A. 严格按原题标准结构** 或 **B. 按难度重构题目**；读取 [references/physics-design.md](references/physics-design.md) 完成变式设计、三项反同型测试与反数学化审查，并编写独立 Python 脚本用第二途径交叉验算全部选项与数值，生成定稿 `student_bank.md` 与 `teacher_bank.md`；
+   - **新生成题库：** 先严锁原题对应的学段与当前教学知识域（未学规律绝不提前引入）；若含高难度综合/超纲/压轴题且用户未声明偏好，先确认 **A. 严格按原题标准结构** 或 **B. 按难度重构题目**；读取 [references/physics-design.md](references/physics-design.md) 完成变式设计、三项反同型测试、反数学化审查与国家出版规范校对（正体 $\mathrm{\pi}$/点号/说明下标、非角度单位前 `\,` 空格、图线名 `–`、比号 `∶`、同类选项递增排序、长代入式独立成行），并编写独立 Python 脚本用第二途径交叉验算全部选项与数值，生成定稿 `student_bank.md` 与 `teacher_bank.md`；
    - **已有题库按人选编：** 直接运行 `python3 scripts/select_subset.py --student ... --teacher ... --pick ... --title "..." --out-dir ... --layout template`（课后专项练习加 `--strip-scores` 去分值），抽题重排与拷图，无需二次改题。
 3. **阶段一语法与双卷 1:1 契约联检（纯标准库，必跑）：**
    ```bash
@@ -83,7 +83,7 @@ description: Use when creating targeted variant practice sets, personalized post
 
 ### 阶段二：环境自检、纯黑白配图、Typst 一键编译与分页目视验收
 1. **环境自检：** 运行 `python3 scripts/ensure_env.py`（须输出 `[ENV PASS]`；如本次额外要求 DOCX 再加 `--require-docx`）。
-2. **制图（仅建库阶段执行）：** 新建题库时读取 [references/drawing-and-qa.md](references/drawing-and-qa.md)，调用 `VENV_PY` 与 `scripts/physics_draw.py` 逐图生成 300 DPI 纯黑白配图并目视核验；从已有题库按人抽题选编时图片已由 `select_subset.py` 自动同步，直接进入步骤 3。
+2. **制图（仅建库阶段执行）：** 新建题库时读取 [references/drawing-and-qa.md](references/drawing-and-qa.md)，调用 `VENV_PY` 与 `scripts/physics_draw.py` 逐图生成 300 DPI 纯黑白配图，通过 `save_fig(..., check_overlap=True)` 像素级零重叠自检后再目视核验；从已有题库按人抽题选编时图片已由 `select_subset.py` 自动同步，直接进入步骤 3。
 3. **默认主线编译（Typst → PDF + 精确分页清单 + 逐页拼图）：**
    ```bash
    VENV_PY=~/.local/share/physics-variant-bank-venv/bin/python

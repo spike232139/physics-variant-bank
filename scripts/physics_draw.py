@@ -16,6 +16,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from matplotlib.path import Path
+from matplotlib.transforms import Bbox
 from matplotlib import font_manager
 from matplotlib.font_manager import FontProperties
 
@@ -180,12 +181,190 @@ def new_subplots(nrows=1, ncols=2, preset='dual', figsize=None, width_ratios=Non
     return fig, axes
 
 
-def save_fig(fig, path, pad=0.10, w_pad=0.95, dpi=300, preset=None):
-    """自动创建目录，去除多余白边并以 300 DPI 纯白底导出；可选按 preset 检查预期印刷缩放比。"""
+def mark_text_group(ax, *texts):
+    """将多个文本句柄标记为同一组合（如主符号与中文下标），重叠自检时不互相告警。"""
+    if not hasattr(ax, '_pvb_text_groups'):
+        ax._pvb_text_groups = {}
+        ax._pvb_next_gid = 1
+    gid = ax._pvb_next_gid
+    ax._pvb_next_gid += 1
+    for t in texts:
+        if t is not None:
+            ax._pvb_text_groups[t] = gid
+    return gid
+
+
+def _sample_px_polyline(pts_px, step_px=1.5):
+    sampled = []
+    for i in range(len(pts_px) - 1):
+        p0, p1 = pts_px[i], pts_px[i + 1]
+        dist = float(np.hypot(p1[0] - p0[0], p1[1] - p0[1]))
+        if dist == 0:
+            continue
+        n = max(2, int(math.ceil(dist / step_px)) + 1)
+        ts = np.linspace(0.0, 1.0, n)[:, None]
+        sampled.append((1.0 - ts) * p0 + ts * p1)
+    if not sampled:
+        return np.empty((0, 2))
+    return np.vstack(sampled)
+
+
+def _collect_ax_strokes(ax):
+    """收集坐标系内全部描边元素在显示像素坐标下的采样点及其 zorder。"""
+    trans = ax.transData
+    strokes = []
+
+    for line in ax.lines:
+        if line.get_linestyle() == 'None' or not line.get_visible():
+            continue
+        xdata = line.get_xdata()
+        ydata = line.get_ydata()
+        if len(xdata) < 2:
+            continue
+        pts_px = trans.transform(np.column_stack([xdata, ydata]))
+        s = _sample_px_polyline(pts_px)
+        if len(s) > 0:
+            strokes.append((float(line.get_zorder()), s))
+
+    for patch in ax.patches:
+        if not patch.get_visible():
+            continue
+        z = float(patch.get_zorder())
+        if isinstance(patch, patches.FancyArrowPatch):
+            pos_pair = getattr(patch, '_posA_posB', None)
+            if pos_pair is not None and pos_pair[0] is not None and pos_pair[1] is not None:
+                pts_px = trans.transform(np.array([pos_pair[0], pos_pair[1]], dtype=float))
+                s = _sample_px_polyline(pts_px)
+                if len(s) > 0:
+                    strokes.append((z, s))
+            continue
+        ec = patch.get_edgecolor()
+        if patch.get_linewidth() <= 0 or (len(ec) >= 4 and ec[3] <= 0):
+            continue
+        if isinstance(patch, patches.Arc):
+            cx, cy = patch.center
+            rx, ry = patch.width / 2.0, patch.height / 2.0
+            t1, t2 = patch.theta1, patch.theta2
+            if t2 < t1:
+                t2 += 360.0
+            th = np.radians(np.linspace(t1, t2, 90))
+            ang = math.radians(patch.angle)
+            ca, sa = math.cos(ang), math.sin(ang)
+            dx, dy = rx * np.cos(th), ry * np.sin(th)
+            pts_data = np.column_stack([cx + ca * dx - sa * dy, cy + sa * dx + ca * dy])
+            s = _sample_px_polyline(trans.transform(pts_data))
+            if len(s) > 0:
+                strokes.append((z, s))
+        elif isinstance(patch, (patches.Circle, patches.Ellipse, patches.Rectangle, patches.Polygon)):
+            path = patch.get_path()
+            if path is None or len(path.vertices) < 2:
+                continue
+            pts_px = patch.get_transform().transform(path.interpolated(36).vertices)
+            s = _sample_px_polyline(pts_px)
+            if len(s) > 0:
+                strokes.append((z, s))
+
+    opaque_patches = []
+    for patch in ax.patches:
+        if not patch.get_visible() or isinstance(patch, (patches.FancyArrowPatch, patches.Arc)):
+            continue
+        fc = patch.get_facecolor()
+        if len(fc) >= 4 and fc[3] > 0.5:
+            opaque_patches.append((float(patch.get_zorder()), patch))
+
+    return strokes, opaque_patches
+
+
+def check_no_overlap(fig, pad_px=1.0, strict=False, name=''):
+    """
+    渲染并检查各坐标系内文字-文字、文字-图线是否在显示像素空间发生重叠。
+    自动豁免组内复合标注（mark_text_group）、带不透明白底遮罩的标签，以及被高 zorder 白底器件遮挡的底线。
+    """
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    tag = name or 'figure'
+    warnings = []
+
+    for ax in fig.axes:
+        if not ax.get_visible():
+            continue
+        gid_map = getattr(ax, '_pvb_text_groups', {})
+        text_items = []
+        for idx, txt in enumerate(ax.texts):
+            if not txt.get_visible() or not txt.get_text().strip():
+                continue
+            bb = txt.get_window_extent(renderer=renderer)
+            if bb.width <= 0 or bb.height <= 0:
+                continue
+            tight = Bbox.from_extents(
+                min(bb.x0 + 1.5, bb.x1),
+                min(bb.y0 + 1.8, bb.y1),
+                max(bb.x1 - 1.5, bb.x0),
+                max(bb.y1 - 1.8, bb.y0),
+            )
+            bp = txt.get_bbox_patch()
+            has_opaque_bg = False
+            if bp is not None:
+                fc = bp.get_facecolor()
+                has_opaque_bg = (len(fc) >= 4 and fc[3] > 0.5)
+            gid = gid_map.get(txt, f'_single_{idx}')
+            text_items.append((txt.get_text(), gid, tight, has_opaque_bg, float(txt.get_zorder())))
+
+        # 1. 文字-文字碰撞
+        for i in range(len(text_items)):
+            s1, g1, b1, _, _ = text_items[i]
+            for j in range(i + 1, len(text_items)):
+                s2, g2, b2, _, _ = text_items[j]
+                if g1 == g2:
+                    continue
+                if b1.padded(pad_px).overlaps(b2):
+                    warnings.append(f"[TEXT-TEXT] {tag}: {s1!r} overlaps {s2!r}")
+
+        # 2. 文字-图线碰撞
+        strokes, opaque_patches = _collect_ax_strokes(ax)
+        if not strokes:
+            continue
+        for s_txt, _, b, has_opaque_bg, tz in text_items:
+            if has_opaque_bg:
+                continue
+            bp = b.padded(pad_px)
+            total_hits = 0
+            for sz, pts in strokes:
+                hit_mask = (
+                    (pts[:, 0] >= bp.x0) & (pts[:, 0] <= bp.x1) &
+                    (pts[:, 1] >= bp.y0) & (pts[:, 1] <= bp.y1)
+                )
+                if not np.any(hit_mask):
+                    continue
+                hit_pts = pts[hit_mask]
+                # 排除已被处于文字与线条之间的不透明底框（如电表白圆）遮盖的点
+                for pz, op_patch in opaque_patches:
+                    if sz < pz < tz:
+                        inside = op_patch.contains_points(hit_pts)
+                        hit_pts = hit_pts[~inside]
+                        if len(hit_pts) == 0:
+                            break
+                total_hits += len(hit_pts)
+            if total_hits > 0:
+                warnings.append(f"[TEXT-LINE] {tag}: {s_txt!r} intersects plotted line/curve ({total_hits} pts)")
+
+    if strict and warnings:
+        raise RuntimeError('\n'.join(warnings))
+    return warnings
+
+
+def save_fig(fig, path, pad=0.10, w_pad=0.95, dpi=300, preset=None,
+             check_overlap=True, strict_overlap=False):
+    """自动创建目录，执行像素级重叠自检，去除白边并以 300 DPI 纯白底导出。"""
     out_dir = os.path.dirname(path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     plt.tight_layout(pad=pad, w_pad=w_pad)
+    warnings = []
+    if check_overlap:
+        warnings = check_no_overlap(fig, strict=strict_overlap, name=os.path.basename(path))
+        for w in warnings:
+            print(f"[OVERLAP WARN] {w}")
     fig.savefig(path, dpi=dpi, facecolor=COLOR_WHITE, bbox_inches='tight', pad_inches=0.06)
     plt.close(fig)
     if preset in WORD_WIDTH_CM:
@@ -198,6 +377,7 @@ def save_fig(fig, path, pad=0.10, w_pad=0.95, dpi=300, preset=None):
                 f"[WARN] {path}: preset='{preset}' 对应嵌宽 {WORD_WIDTH_CM[preset]}cm 时"
                 f"预计 print_scale={expected_scale:.2f}（安全区间 0.65~1.15），建议调整 preset 或微调 xlim/figsize。"
             )
+    return warnings
 
 
 # ==================== 通用几何与物理原语 ====================
@@ -414,9 +594,32 @@ def draw_right_angle(ax, vertex, u1, u2, size=0.22, lw=LW_THIN, zorder=5):
             color=COLOR_BLACK, lw=lw, zorder=zorder)
 
 
+def draw_split_line(ax, p0, p1, gap_center, gap_half_len,
+                    lw=LW_THIN, ls='-.', color=COLOR_BLACK, zorder=3):
+    """绘制在 gap_center 处对称断开的辅助线/中心线，避免线条穿过居中角标或数字。"""
+    v0 = np.asarray(p0, dtype=float)
+    v1 = np.asarray(p1, dtype=float)
+    gc = np.asarray(gap_center, dtype=float)
+    d = v1 - v0
+    L = float(np.hypot(d[0], d[1]))
+    if L == 0:
+        return
+    u = d / L
+    proj = float(np.dot(gc - v0, u))
+    s0 = max(0.0, proj - gap_half_len)
+    s1 = min(L, proj + gap_half_len)
+    if s0 > 1e-6:
+        e0 = v0 + s0 * u
+        ax.plot([v0[0], e0[0]], [v0[1], e0[1]], color=color, lw=lw, ls=ls, zorder=zorder)
+    if s1 < L - 1e-6:
+        e1 = v0 + s1 * u
+        ax.plot([e1[0], v1[0]], [e1[1], v1[1]], color=color, lw=lw, ls=ls, zorder=zorder)
+
+
 def draw_angle_arc(ax, vertex, radius, theta1_deg, theta2_deg, label='',
-                   label_r_scale=1.45, fs=FS_TIK, zorder=4):
-    """绘制角度圆弧并自动沿角平分线外置角度标注。"""
+                   label_r_scale=1.45, fs=FS_TIK, zorder=4,
+                   leader_xy=None, leader_lw=0.85, label_ha=None, label_va='center'):
+    """绘制角度圆弧并自动沿角平分线或外置引导线（<35° 窄角推荐传 leader_xy）标注角度。"""
     ax.add_patch(patches.Arc(
         vertex, 2 * radius, 2 * radius, angle=0,
         theta1=theta1_deg, theta2=theta2_deg,
@@ -424,21 +627,36 @@ def draw_angle_arc(ax, vertex, radius, theta1_deg, theta2_deg, label='',
     ))
     if label:
         mid = math.radians(0.5 * (theta1_deg + theta2_deg))
-        lx = vertex[0] + radius * label_r_scale * math.cos(mid)
-        ly = vertex[1] + radius * label_r_scale * math.sin(mid)
-        ax.text(lx, ly, label, fontsize=fs, ha='center', va='center', zorder=zorder + 1)
+        if leader_xy is not None:
+            mx = vertex[0] + radius * math.cos(mid)
+            my = vertex[1] + radius * math.sin(mid)
+            lx, ly = leader_xy
+            dx, dy = lx - mx, ly - my
+            dist = math.hypot(dx, dy)
+            if dist > 0:
+                gap = min(0.22 * radius, 0.14 * dist)
+                ex, ey = lx - gap * (dx / dist), ly - gap * (dy / dist)
+                ax.plot([mx, ex], [my, ey], color=COLOR_BLACK, lw=leader_lw, ls='-', zorder=zorder + 1)
+            ha = label_ha if label_ha is not None else ('left' if lx >= mx else 'right')
+            ax.text(lx, ly, label, fontsize=fs, ha=ha, va=label_va, zorder=zorder + 2)
+        else:
+            lx = vertex[0] + radius * label_r_scale * math.cos(mid)
+            ly = vertex[1] + radius * label_r_scale * math.sin(mid)
+            ax.text(lx, ly, label, fontsize=fs, ha='center', va='center', zorder=zorder + 1)
 
 
 def draw_cn_sub(ax, x, y, main_math, cn_sub, dx=0.22, dy=-0.14,
                 fs_main=FS_SYM, fs_sub=FS_SUB, ha='left', zorder=9):
-    """安全渲染带中文下标的物理符号（如 F_弹、v_共），规避 mathtext 不支持 \\text{}。"""
+    """安全渲染带中文下标的物理符号（如 F_弹、v_共），规避 mathtext 不支持 \\text{} 并自动编组。"""
     sub_fp = get_cn_font(size=fs_sub)
     if ha == 'left':
-        ax.text(x, y, main_math, fontsize=fs_main, ha='left', va='center', zorder=zorder)
-        ax.text(x + dx, y + dy, cn_sub, fontproperties=sub_fp, ha='left', va='center', zorder=zorder)
+        t_main = ax.text(x, y, main_math, fontsize=fs_main, ha='left', va='center', zorder=zorder)
+        t_sub = ax.text(x + dx, y + dy, cn_sub, fontproperties=sub_fp, ha='left', va='center', zorder=zorder)
     else:
-        ax.text(x - dx, y, main_math, fontsize=fs_main, ha='right', va='center', zorder=zorder)
-        ax.text(x - dx, y + dy, cn_sub, fontproperties=sub_fp, ha='left', va='center', zorder=zorder)
+        t_main = ax.text(x - dx, y, main_math, fontsize=fs_main, ha='right', va='center', zorder=zorder)
+        t_sub = ax.text(x - dx, y + dy, cn_sub, fontproperties=sub_fp, ha='left', va='center', zorder=zorder)
+    mark_text_group(ax, t_main, t_sub)
+    return t_main, t_sub
 
 
 def draw_block_on_slope(ax, x_origin, y_origin, theta_rad, s_start, length, height,

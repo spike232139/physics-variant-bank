@@ -23,16 +23,17 @@
 | `'grid'` | $2\times 2$ 四子图矩阵（甲乙丙丁四图或四个图像选项对比） | `(8.0, 6.4)` | `{width=15.5cm}` |
 
 **脚本调用要点（具体常量与原语见 `scripts/physics_draw.py`）：**
-- 中文标注统一用 `get_cn_font()`（自动缓存至 `~/.cache/physics-variant-bank/`），中文下标用 `draw_cn_sub()`，**严禁在 Matplotlib `mathtext` 中使用 `\text{...}` 或 `\triangle`**；
+- **画布与印刷字号联动：** 按实际嵌图缩放比控制最终印刷等效字号（参考目标约 `7.2–8.5 pt`），严禁单方面缩小画布 `figsize` 同时放大字号导致相对图元过粗或文字碰撞图线；
+- 中文标注统一用 `get_cn_font()`（自动缓存至 `~/.cache/physics-variant-bank/`），中文下标用 `draw_cn_sub()`（自动组合编组），自定义双文字组合用 `mark_text_group(ax, *texts)` 编组，**严禁在 Matplotlib `mathtext` 中使用 `\text{...}` 或 `\triangle`**；
 - 双子图含“几何装置 + 函数图像”组合时，使用 `new_subplots(1, 2, preset='dual', equal=(True, False))` 分别为左图锁定等比例、右图放开纵横比；
-- **跨模块原语优先复用：** 力学用 `draw_ground`/`draw_wall`/`draw_spring`/`draw_pulley`/`draw_block_on_slope`/`draw_rot_arc`；电磁场与电路优先用 `draw_bfield`（`'in'` 叉 / `'out'` 点）、`draw_resistor`（支持 `variable`/`rheostat`）、`draw_battery`、`draw_capacitor`、`draw_meter`、`draw_switch`、`draw_node`；引出线统一用 `leader_arrowprops()`；
-- 调用 `save_fig(fig, path, preset=...)` 自动检查紧裁剪后的预期 `print_scale`，若 `equal=True` 导致图幅偏窄触发 `[WARN]`，立即改换 `'tall'` 预设或调整坐标范围。
+- **跨模块原语与避让原语优先复用：** 力学用 `draw_ground`/`draw_wall`/`draw_spring`/`draw_pulley`/`draw_block_on_slope`/`draw_rot_arc`；角度与辅助线用 `draw_angle_arc(..., leader_xy=...)`、`draw_split_line(...)`；电磁场与电路优先用 `draw_bfield`、`draw_resistor`、`draw_battery`、`draw_capacitor`、`draw_meter`、`draw_switch`、`draw_node`；引出线统一用 `leader_arrowprops()`；
+- 调用 `save_fig(fig, path, preset=..., check_overlap=True)` 默认在保存前执行像素级包围盒重叠自检（检测 `[TEXT-TEXT]` 与 `[TEXT-LINE]`，全透明遮罩内部字及白底器件遮挡线自动豁免）并检查 `print_scale`，若触发重叠告警或 `[WARN]`，必须修正坐标、引出线或切换预设并重查，直到零告警后目视确认。
 
 ## 三、六大视觉公理（逐图目视必检）
 
 1. **纯黑白去拟物：** 线条、箭头与文字纯黑（`#000000`），多曲线靠实线/虚线/点画线区分，构件仅用极浅灰（`#EFEFEF`）或 $45^\circ$ 剖面线，禁止彩色与立体高光装饰。
 2. **接触闭合不穿模：** 物块、小球紧贴支撑面，相切轨道平滑无折角。
-3. **标注外置零碰撞：** 文字与图线、箭头、节点保持清晰净空，严禁线条穿字；横轴含复合单位（如分式或负指数单位）时，用 `draw_axes(..., x_lbl_ha='right')` 配合下移的 `x_lbl_offset` 置于刻度行下方右对齐，避免撞到末尾刻度数字；双子图留足 `w_pad >= 0.85`。
+3. **标注外置零碰撞（像素自检 + 目视双检）：** 文字与图线、箭头、节点保持清晰净空，严禁线条穿字；`< 35°` 窄锐角或狭小扇区一律通过 `draw_angle_arc(..., leader_xy=...)` 细引导线外置标注；对称中心线/辅助线穿过居中角标时使用 `draw_split_line(...)` 干净断开；立体球赤道椭圆保留足够高度以容纳球心 `O` 与半径 `R`；阴影区或场区等区域文字应向外延展阴影矩形至完全避开外围轨道或边界线；横轴含复合单位（如分式或负指数单位）时，用 `draw_axes(..., x_lbl_ha='right')` 配合下移的 `x_lbl_offset` 置于刻度行下方右对齐，避免撞到末尾刻度数字；双子图留足 `w_pad >= 0.85`。所有配图均须经 `save_fig(..., check_overlap=True)` 零重叠告警通过，且在最终 PNG/预览图目视确认。
 4. **同类量尺度保真（$\pm 20\%$）：** 同视图中给定数值的同类长度、半径、高度比例与数值比一致，不大小倒挂；断轴须明示。
 5. **箭头与线型语义分离：** 坐标轴与物理矢量用中粗单向实心燕尾箭头；尺寸线用细双向尖端朝外燕尾箭头配界线；投影辅助线无箭头；三维交叉线断开后方线。
 6. **学生图与教师图严格隔离：** `figs/fig_qXX.png` 仅呈初态与已知条件，零泄题；`figs_sol/sol_qXX.png` 叠加受力分解、真实物理量演化曲线与临界边界，不画自造抽象定义图。
@@ -52,15 +53,16 @@
 `scripts/build_typst.py compile` 以 Markdown + LaTeX 母库为输入，套用 `templates/exam_template.typ` 自动完成编译与验收：
 
 1. **学生版图文排版规则与间距不变量（严禁破坏）：**
-   - A4，页边距上下 `1.5 cm`、左右 `2.0 cm`；16 pt 加粗单行居中标题（无副标题、无页眉）；五号宋体 `10.5 pt`；
-   - **统一纵向节奏：** 题干行距 `leading: 0.90em` / `spacing: 0.90em`，选项块 `below: 0.90em`，小问块 `below: 0.90em`（纯文字题与配图题行距严格一致），选择题与实验/计算题的末块外框均统一 `below: 1.60em` 题间距；
-   - **题干独占整栏**（题号悬挂 1 字符），任何配图不得挤压题干；
-   - **选择题配图路由：** 普通题图默认置于选项右侧空白（`fig-width: 4.5–5.2 cm`、`fig-max-height: 6.0 cm`），左侧选项自然换行（左缩进 1 字符并悬挂对齐）；仅当图属于多子图/扁宽图（如 `grid`/`dual` 或宽高比 ≥ 2.0）或单选项过长会在左栏折成 3 行以上时，自动切换 `standalone-fig: true` 居中置于题干与选项之间；**整道选择题锁定 `breakable: false` 绝不跨页**；
-   - **无配图选择题避坑：** 选项列表必须包裹在独立 `block(above: 0.90em, below: 0em)[...]` 内，禁止直接紧跟 `#par` 裸排，否则首选项会与题干末行重叠；
-   - **实验/计算题配图与小问：** 居中紧随题干（限宽 ≤ 9.6 cm、限高 ≤ 5.2 cm）并与题干锁定不分离；小问若被 Pandoc 转为 `#block` 编号列表，必须在块级直接展开（`#if part.func() == block { part }`），严禁塞入 `#par[...]` 导致小问静默丢失；非列表小问悬挂缩进 3 字符，小问之间允许自然跨页；
-   - **非选择题答题留白与卷末简答：** 预留答题空位仅在 `work-space > 0pt` 时生成 `block(height: work-space, width: 100%, above: 0pt, below: 1.60em)`（避免 `v(...)` 在页断处被吞，也避免 `0pt` 时干扰标准题距）；卷末附 `参考答案` 时，全部选择题答案合并为一行（如 `1. B　2. D`），非选择题每题一段、小问间用 `；` 连接，题号从左边距起排并用 `#par(hanging-indent: 1.7em)`（禁止用右对齐题号网格列导致题号前出现空格）；答案区前采用 `measure(ans-body, width: page.width - <左右边距之和>)` 计算自适应间距，空间够则与末题同页，不够则自然换页。
+   - A4，页边距上下 `1.5 cm`、左右 `2.0 cm`；16 pt 加粗单行居中标题（无副标题、无板块小标题、无页眉）；五号宋体 `10.5 pt`；
+   - **行距倍数与公式避让机制（禁止固定值行距）：** 全模式按行距倍数设置（`line-spacing-mult`，默认学生版 `1.45` 倍即 `leading: 0.45em`、`par-spacing: 0.45em`），启用 `top-edge: "ascender", bottom-edge: "descender"` 且对全部行内公式开启 `top-edge: "bounds", bottom-edge: "bounds"`，使含分式、根号的公式自动撑开不与上下行重叠；全局强制数学常数 $\mathrm{\pi}$ 正体（`show sym.pi: math.upright`）；
+   - **题干悬挂与行首齐平：** 题干独占整栏，1–9 题定宽悬挂 `1.32em`、10+ 题定宽悬挂 `1.75em`，行首全角“（”（如 `（多选）`）自动施加 `-0.38em` 标点挤压与上一行悬挂位置左缘齐平；任何配图不得挤压题干；
+   - **选项与小问对齐契约：** 选项左缘统一对齐题干悬挂线，标号（`A.`–`F.`）置于 `1.35em` 定宽盒内紧接正文（零拉伸空格），多行选项同步悬挂 `1.35em`；小问左缘同样对齐题干悬挂线并采用定宽编号盒；选择题末框 `below: 1.15em`，无配图选择题选项必须包裹在独立 `block(above: 0.45em, below: 0em)[...]` 内防止首选项重叠题干末行；
+   - **选择题配图路由：** 普通题图默认置于选项右侧空白（`fig-width: 4.5–5.2 cm`、`fig-max-height: 6.0 cm`），左侧选项自然换行；仅当图属于多子图/扁宽图（如 `grid`/`dual` 或宽高比 ≥ 2.0）或单选项过长会在左栏折成 3 行以上时，自动切换 `standalone-fig: true` 居中置于题干与选项之间；**整道选择题锁定 `breakable: false` 绝不跨页**；
+   - **实验/计算题配图与小问：** 居中紧随题干（限宽 ≤ 9.6 cm、限高 ≤ 5.2 cm）并与题干锁定不分离；小问若被 Pandoc 转为 `#block` 编号列表，必须在块级直接展开（`#if part.func() == block { part }`），严禁塞入 `#par[...]` 导致小问静默丢失；非列表小问定宽盒子悬挂对齐，小问间 `0.45em`、允许自然跨页，末题统一下距 `1.15em`；
+   - **非选择题答题留白与卷末简答：** 预留答题空位仅在 `work-space > 0pt` 时生成 `block(height: work-space, width: 100%, above: 0pt, below: 1.15em)`（避免 `v(...)` 在页断处被吞，也避免 `0pt` 时干扰标准题距）；卷末附 `参考答案` 时，全部选择题答案合并为一行（如 `1. B　2. D`），非选择题每题一段、小问间用 `；` 连接，题号从左边距起排并用 `#par(hanging-indent: 1.7em)`（禁止用右对齐题号网格列导致题号前出现空格）；答案区前采用 `measure(ans-body, width: page.width - <左右边距之和>)` 计算自适应间距，空间够则与末题同页，不够则自然换页。
 2. **教师版双栏排版规则：**
-   - A4，页边距上下 `1.4 cm`、左右 `1.27 cm`；**双栏**（栏距 `0.9 cm`）；无卷首标题、无总览表与诊断表；五号宋体单倍行距，题块间距 `8.6 pt`；
+   - A4，页边距上下 `1.4 cm`、左右 `1.27 cm`；**双栏**（栏距 `0.9 cm`）；无卷首标题、无总览表与诊断表；五号宋体按 `1.48` 倍行距（`leading: 0.48em`, `ascender`/`descender` + 行内公式 `bounds`），题块间距 `10 pt`；
+   - **防孤行与防拆行：** `【参考答案】`（含解析图）与 `【分步解析】` 标题块均设 `sticky: true, breakable: false` 防止单独留在页底/栏底；逐项列举前缀（如 `A 项：`）建议使用行内 `#box` 或加粗短标防止标号与正文之间被拉伸拆分，长数值代入式独立成行；
    - 解析配图统一居中，限宽 ≤ `5.2 cm`、限高 ≤ `4.8 cm`；有序与无序列表统一浅缩进（`indent: 0.35em, body-indent: 0.45em`）；
    - 双栏中的超宽行间公式由模板在编译期自动等比微缩至栏宽内（下限 72%），杜绝公式越栏压字。
 3. **双检验收与停止条件（不可省略）：**
